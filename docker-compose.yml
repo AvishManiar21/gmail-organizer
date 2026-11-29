@@ -1,0 +1,17 @@
+# Runs n8n at http://localhost:5678 and restarts it after a reboot.
+#   docker compose up -d
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      # Only this computer can open n8n.
+      - "127.0.0.1:5678:5678"
+    environment:
+      # Set to your own time zone so the daily sort runs at 9:30 your time.
+      - GENERIC_TIMEZONE=America/New_York
+      - TZ=America/New_York
+    volumes:
+      - n8n_data:/home/node/.n8n
+volumes:
+  n8n_data:

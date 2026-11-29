@@ -1,0 +1,516 @@
+{
+  "name": "Gmail Organizer — Cleanup",
+  "nodes": [
+    {
+      "id": "run-cleanup",
+      "name": "Run cleanup",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "sheet-link",
+      "name": "Your sheet link",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        100
+      ],
+      "notes": "Paste the link of your copy of the Gmail Organizer sheet here (the whole address from the browser).",
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "sheet-link-v",
+              "name": "sheetLink",
+              "value": "PASTE YOUR GOOGLE SHEET LINK HERE",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "read-sheet",
+      "name": "Read sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "",
+          "name": "Google account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "method": "GET",
+        "url": "={{ 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent((String($json.sheetLink).match(/\\/d\\/([A-Za-z0-9_-]+)/) || ['', 'not-a-sheet-link'])[1]) + '/values:batchGet?ranges=Rules&ranges=Cleanup&ranges=%27Never%20trash%27&ranges=Settings' }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "check-sheet",
+      "name": "Check sheet",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "notes": "Why Code: stops the run with a plain-English message before Gmail is touched when the sheet link, permission or tabs are wrong.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Reads the user's Google Sheet (values from the Sheets API, one array of rows\n// per tab, first row = headers) into rules, cleanup rows, protections and\n// settings. Embedded into n8n Code nodes by scripts/build-workflows.mjs.\n// No require/import: this file must run as-is inside an n8n Code node.\n\nconst TABS = ['Rules', 'Cleanup', 'Never trash', 'Settings'];\nconst GMAIL_TABS = ['promotions', 'social', 'updates', 'forums'];\n// Gmail's own labels: a rule must never add these (Trash would bypass every Cleanup protection).\nconst SYSTEM_LABELS = /^(inbox|spam|trash|sent|drafts?|starred|important|unread|chats?|category_\\w+)$/i;\n\nconst clean = (v) => String(v == null ? '' : v).trim();\nconst key = (v) => clean(v).toLowerCase().replace(/\\s+/g, ' ');\n\n// yes/no cell → true/false; blank → fallback; anything else → null.\nfunction yesNo(v, fallback) {\n  const s = key(v);\n  if (!s) return fallback;\n  if (['yes', 'y', 'true', 'on'].includes(s)) return true;\n  if (['no', 'n', 'false', 'off'].includes(s)) return false;\n  return null;\n}\n\nconst list = (v) => clean(v).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\n\n// Rows as objects keyed by lower-cased header; keeps the sheet row number.\nfunction table(rows) {\n  if (!Array.isArray(rows) || !rows.length) return [];\n  const head = (rows[0] || []).map(key);\n  const out = [];\n  for (let i = 1; i < rows.length; i++) {\n    const cells = rows[i] || [];\n    if (!cells.some((c) => clean(c))) continue;\n    const obj = { row: i + 1 };\n    head.forEach((h, j) => { if (h) obj[h] = cells[j]; });\n    out.push(obj);\n  }\n  return out;\n}\n\nfunction olderThan(v) {\n  const m = key(v).match(/^(\\d+)\\s*(d|day|days|m|month|months|y|year|years)$/);\n  return m ? m[1] + m[2][0] : null;\n}\n\nfunction parseSheet(tabs) {\n  tabs = tabs || {};\n  const problems = [];\n\n  const rules = [];\n  for (const r of table(tabs.Rules)) {\n    const where = `Rules row ${r.row}`;\n    const from = list(r.from);\n    const me = from.includes('me');\n    const keep = yesNo(r['keep in inbox'], true);\n    const on = yesNo(r.on, true);\n    if (on === null) { problems.push(`${where}: On must be yes or no`); continue; }\n    if (!on) continue;\n    if (keep === null) { problems.push(`${where}: Keep in inbox must be yes or no`); continue; }\n    const subject = list(r['subject has']);\n    if (!from.length && !subject.length) { problems.push(`${where}: fill in From or Subject has`); continue; }\n    if (SYSTEM_LABELS.test(clean(r.label))) { problems.push(`${where}: \"${clean(r.label)}\" is one of Gmail's own labels; pick another name`); continue; }\n    rules.push({ row: r.row, name: clean(r.name) || `Row ${r.row}`, from: from.filter((f) => f !== 'me'), me, subject, label: clean(r.label), keep });\n  }\n\n  const cleanup = [];\n  for (const r of table(tabs.Cleanup)) {\n    const where = `Cleanup row ${r.row}`;\n    // Blank means off here: only rows the user switched on may trash mail.\n    const on = yesNo(r.on, false);\n    if (on === null) { problems.push(`${where}: On must be yes or no`); continue; }\n    if (!on) continue;\n    const name = clean(r.label);\n    const age = olderThan(r['older than']);\n    if (!name) { problems.push(`${where}: fill in Label`); continue; }\n    if (!age) { problems.push(`${where}: Older than must look like 3 months, 1 year or 10 days`); continue; }\n    const target = GMAIL_TABS.includes(name.toLowerCase()) ? { tab: name.toLowerCase() } : { label: name };\n    cleanup.push({ row: r.row, target, olderThan: age });\n  }\n\n  const protect = table(tabs['Never trash']).map((r) => clean(r['label or sender'])).filter(Boolean);\n\n  const values = {};\n  for (const r of table(tabs.Settings)) values[key(r.setting)] = clean(r.value);\n  const dry = yesNo(values['cleanup dry run'], true);\n  const settings = {\n    myEmail: (values['my email'] || '').toLowerCase(),\n    cleanupDryRun: dry !== false,\n    backlogCovers: /inbox/i.test(values['backlog covers'] || '') ? 'inbox' : 'all',\n    backlogRun: values['backlog run'] || '',\n  };\n\n  return { rules, cleanup, protect, settings, problems };\n}\n\nfunction sheetIdFromLink(link) {\n  const m = clean(link).match(/\\/spreadsheets\\/d\\/([A-Za-z0-9_-]+)/) || clean(link).match(/\\/d\\/([A-Za-z0-9_-]+)/);\n  if (!m) throw new Error('Paste the full link of your Google Sheet (it looks like https://docs.google.com/spreadsheets/d/...) into the \"Your sheet link\" node.');\n  return m[1];\n}\n\n// Turns the Sheets API values:batchGet reply (n8n full response) into tabs, or\n// stops the run with a message the user can act on.\nfunction tabsFromResponse(res) {\n  const status = Number(res && res.statusCode);\n  const detail = (res && res.body && res.body.error && res.body.error.message) || '';\n  if (status === 404) throw new Error('Could not find that sheet. Check the link in the \"Your sheet link\" node.');\n  if (status === 401 || status === 403) throw new Error('n8n has no permission to read the sheet. Sign in again on the Google credential with the Sheets permission, and use a sheet that Google account can open. (' + detail + ')');\n  if (status === 400) throw new Error('The sheet needs four tabs named exactly Rules, Cleanup, Never trash and Settings. (' + detail + ')');\n  if (status !== 200) throw new Error('Google Sheets answered ' + status + ': ' + detail);\n  const ranges = (res.body && res.body.valueRanges) || [];\n  return Object.fromEntries(TABS.map((t, i) => [t, (ranges[i] && ranges[i].values) || []]));\n}\n\nif (typeof module !== 'undefined') module.exports = { parseSheet, sheetIdFromLink, tabsFromResponse, TABS };\n\nsheetIdFromLink($('Your sheet link').first().json.sheetLink);\nconst parsed = parseSheet(tabsFromResponse($('Read sheet').first().json));\nreturn [{ json: { problems: parsed.problems, rules: parsed.rules.length } }];"
+      }
+    },
+    {
+      "id": "labels",
+      "name": "Labels",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        100
+      ],
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "",
+          "name": "Google account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "method": "GET",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/labels"
+      }
+    },
+    {
+      "id": "queries",
+      "name": "Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ],
+      "notes": "Why Code: wraps tested helpers from src/ (unit-tested outside n8n); edit there and rebuild.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Reads the user's Google Sheet (values from the Sheets API, one array of rows\n// per tab, first row = headers) into rules, cleanup rows, protections and\n// settings. Embedded into n8n Code nodes by scripts/build-workflows.mjs.\n// No require/import: this file must run as-is inside an n8n Code node.\n\nconst TABS = ['Rules', 'Cleanup', 'Never trash', 'Settings'];\nconst GMAIL_TABS = ['promotions', 'social', 'updates', 'forums'];\n// Gmail's own labels: a rule must never add these (Trash would bypass every Cleanup protection).\nconst SYSTEM_LABELS = /^(inbox|spam|trash|sent|drafts?|starred|important|unread|chats?|category_\\w+)$/i;\n\nconst clean = (v) => String(v == null ? '' : v).trim();\nconst key = (v) => clean(v).toLowerCase().replace(/\\s+/g, ' ');\n\n// yes/no cell → true/false; blank → fallback; anything else → null.\nfunction yesNo(v, fallback) {\n  const s = key(v);\n  if (!s) return fallback;\n  if (['yes', 'y', 'true', 'on'].includes(s)) return true;\n  if (['no', 'n', 'false', 'off'].includes(s)) return false;\n  return null;\n}\n\nconst list = (v) => clean(v).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\n\n// Rows as objects keyed by lower-cased header; keeps the sheet row number.\nfunction table(rows) {\n  if (!Array.isArray(rows) || !rows.length) return [];\n  const head = (rows[0] || []).map(key);\n  const out = [];\n  for (let i = 1; i < rows.length; i++) {\n    const cells = rows[i] || [];\n    if (!cells.some((c) => clean(c))) continue;\n    const obj = { row: i + 1 };\n    head.forEach((h, j) => { if (h) obj[h] = cells[j]; });\n    out.push(obj);\n  }\n  return out;\n}\n\nfunction olderThan(v) {\n  const m = key(v).match(/^(\\d+)\\s*(d|day|days|m|month|months|y|year|years)$/);\n  return m ? m[1] + m[2][0] : null;\n}\n\nfunction parseSheet(tabs) {\n  tabs = tabs || {};\n  const problems = [];\n\n  const rules = [];\n  for (const r of table(tabs.Rules)) {\n    const where = `Rules row ${r.row}`;\n    const from = list(r.from);\n    const me = from.includes('me');\n    const keep = yesNo(r['keep in inbox'], true);\n    const on = yesNo(r.on, true);\n    if (on === null) { problems.push(`${where}: On must be yes or no`); continue; }\n    if (!on) continue;\n    if (keep === null) { problems.push(`${where}: Keep in inbox must be yes or no`); continue; }\n    const subject = list(r['subject has']);\n    if (!from.length && !subject.length) { problems.push(`${where}: fill in From or Subject has`); continue; }\n    if (SYSTEM_LABELS.test(clean(r.label))) { problems.push(`${where}: \"${clean(r.label)}\" is one of Gmail's own labels; pick another name`); continue; }\n    rules.push({ row: r.row, name: clean(r.name) || `Row ${r.row}`, from: from.filter((f) => f !== 'me'), me, subject, label: clean(r.label), keep });\n  }\n\n  const cleanup = [];\n  for (const r of table(tabs.Cleanup)) {\n    const where = `Cleanup row ${r.row}`;\n    // Blank means off here: only rows the user switched on may trash mail.\n    const on = yesNo(r.on, false);\n    if (on === null) { problems.push(`${where}: On must be yes or no`); continue; }\n    if (!on) continue;\n    const name = clean(r.label);\n    const age = olderThan(r['older than']);\n    if (!name) { problems.push(`${where}: fill in Label`); continue; }\n    if (!age) { problems.push(`${where}: Older than must look like 3 months, 1 year or 10 days`); continue; }\n    const target = GMAIL_TABS.includes(name.toLowerCase()) ? { tab: name.toLowerCase() } : { label: name };\n    cleanup.push({ row: r.row, target, olderThan: age });\n  }\n\n  const protect = table(tabs['Never trash']).map((r) => clean(r['label or sender'])).filter(Boolean);\n\n  const values = {};\n  for (const r of table(tabs.Settings)) values[key(r.setting)] = clean(r.value);\n  const dry = yesNo(values['cleanup dry run'], true);\n  const settings = {\n    myEmail: (values['my email'] || '').toLowerCase(),\n    cleanupDryRun: dry !== false,\n    backlogCovers: /inbox/i.test(values['backlog covers'] || '') ? 'inbox' : 'all',\n    backlogRun: values['backlog run'] || '',\n  };\n\n  return { rules, cleanup, protect, settings, problems };\n}\n\nfunction sheetIdFromLink(link) {\n  const m = clean(link).match(/\\/spreadsheets\\/d\\/([A-Za-z0-9_-]+)/) || clean(link).match(/\\/d\\/([A-Za-z0-9_-]+)/);\n  if (!m) throw new Error('Paste the full link of your Google Sheet (it looks like https://docs.google.com/spreadsheets/d/...) into the \"Your sheet link\" node.');\n  return m[1];\n}\n\n// Turns the Sheets API values:batchGet reply (n8n full response) into tabs, or\n// stops the run with a message the user can act on.\nfunction tabsFromResponse(res) {\n  const status = Number(res && res.statusCode);\n  const detail = (res && res.body && res.body.error && res.body.error.message) || '';\n  if (status === 404) throw new Error('Could not find that sheet. Check the link in the \"Your sheet link\" node.');\n  if (status === 401 || status === 403) throw new Error('n8n has no permission to read the sheet. Sign in again on the Google credential with the Sheets permission, and use a sheet that Google account can open. (' + detail + ')');\n  if (status === 400) throw new Error('The sheet needs four tabs named exactly Rules, Cleanup, Never trash and Settings. (' + detail + ')');\n  if (status !== 200) throw new Error('Google Sheets answered ' + status + ': ' + detail);\n  const ranges = (res.body && res.body.valueRanges) || [];\n  return Object.fromEntries(TABS.map((t, i) => [t, (ranges[i] && ranges[i].values) || []]));\n}\n\nif (typeof module !== 'undefined') module.exports = { parseSheet, sheetIdFromLink, tabsFromResponse, TABS };\n\n// Works out which Gmail labels the sheet needs that do not exist yet, and\n// lines the sheet's label names up with what Gmail has. Embedded into n8n Code\n// nodes by scripts/build-workflows.mjs. No require/import.\n\nfunction normaliseLabel(name) {\n  const parts = String(name == null ? '' : name).split('/').map((p) => p.trim()).filter(Boolean);\n  return parts.length ? parts.join('/') : null;\n}\n\n// Labels to create, each parent before its child; compared case-insensitively.\nfunction missingLabels(wanted, existing) {\n  const have = new Map((existing || []).map((n) => [String(n).toLowerCase(), String(n)]));\n  const out = [];\n  for (const raw of wanted || []) {\n    const name = normaliseLabel(raw);\n    if (!name) continue;\n    let path = '';\n    for (const part of name.split('/')) {\n      const next = path ? path + '/' + part : part;\n      const known = have.get(next.toLowerCase());\n      if (known) { path = known; continue; } // keep the casing Gmail already uses\n      path = next;\n      have.set(path.toLowerCase(), path);\n      out.push(path);\n    }\n  }\n  return out;\n}\n\n// Rewrites rule labels, cleanup labels and label-looking protections to the\n// normalised name, using Gmail's own casing when the label already exists.\nfunction alignLabels(parsed, existing) {\n  // Gmail's names win; otherwise the first spelling met in the sheet wins.\n  const byLower = new Map((existing || []).map((n) => [String(n).toLowerCase(), n]));\n  const fix = (name) => {\n    const n = normaliseLabel(name);\n    if (!n) return '';\n    if (!byLower.has(n.toLowerCase())) byLower.set(n.toLowerCase(), n);\n    return byLower.get(n.toLowerCase());\n  };\n  const isSender = (s) => s.includes('@') || /^[a-z0-9-]+(\\.[a-z0-9-]+)+$/i.test(s);\n  return {\n    ...parsed,\n    rules: (parsed.rules || []).map((r) => ({ ...r, label: fix(r.label) })),\n    cleanup: (parsed.cleanup || []).map((c) => (c.target.label ? { ...c, target: { label: fix(c.target.label) } } : c)),\n    protect: (parsed.protect || []).map((p) => (isSender(p) ? p : fix(p))),\n  };\n}\n\nif (typeof module !== 'undefined') module.exports = { normaliseLabel, missingLabels, alignLabels };\n\n// Builds the Gmail searches for the sheet's Cleanup tab: old mail that moves to\n// Trash (Gmail keeps Trash for 30 days, so mistakes can be restored).\n// Embedded verbatim into n8n Code nodes by scripts/build-workflows.mjs.\n// No require/import: this file must run as-is inside an n8n Code node.\n\n// Never trashed, whatever the sheet says.\nconst BUILT_IN_PROTECT = [\n  '-is:starred', '-in:sent', '-in:drafts',\n  '-{subject:receipt subject:invoice subject:\"order confirmation\" subject:\"thank you for your order\" subject:\"your order\" subject:\"order #\"}',\n];\nconst MAX_QUERY = 1500; // Gmail rejects very long searches\n\n// Gmail's search form of a label: lower case, every run of spaces, slashes or\n// punctuation becomes '-', so no character can break the search.\nconst gmailLabel = (name) => String(name).trim().toLowerCase().replace(/[^\\p{L}\\p{N}_]+/gu, '-').replace(/^-+|-+$/g, '');\nconst looksLikeSender = (s) => s.includes('@') || /^[a-z0-9-]+(\\.[a-z0-9-]+)+$/i.test(s);\nconst quote = (s) => '\"' + String(s).replace(/\"/g, '') + '\"';\n\n// A label plus every existing label nested under it.\nfunction withNested(label, existing) {\n  const lower = label.toLowerCase();\n  const nested = (existing || []).filter((n) => n.toLowerCase().startsWith(lower + '/'));\n  return [label, ...nested];\n}\n\nfunction protections(parsed, existingLabels) {\n  const out = [...BUILT_IN_PROTECT];\n  const add = (p) => { if (!out.includes(p)) out.push(p); };\n  for (const r of parsed.rules || []) {\n    if (!r.keep) continue;\n    if (r.label) for (const l of withNested(r.label, existingLabels)) add('-label:' + gmailLabel(l));\n    if (r.me) add('-from:me');\n    for (const f of r.from) add('-from:' + f);\n    for (const s of r.subject) add('-subject:' + quote(s));\n  }\n  for (const p of parsed.protect || []) {\n    if (looksLikeSender(p)) add('-from:' + p.toLowerCase());\n    else for (const l of withNested(p, existingLabels)) add('-label:' + gmailLabel(l));\n  }\n  return out;\n}\n\n// One entry per enabled Cleanup row. A row whose search would be too long is\n// split into parts; mail is trashed only if every part finds it (idsToTrash).\nfunction cleanupQueries(parsed, existingLabels) {\n  const guard = protections(parsed, existingLabels);\n  return (parsed.cleanup || []).map((c) => {\n    const base = (c.target.tab ? 'category:' + c.target.tab : 'label:' + gmailLabel(c.target.label)) + ' older_than:' + c.olderThan;\n    const parts = [];\n    let current = base;\n    for (const p of guard) {\n      if (current !== base && current.length + 1 + p.length > MAX_QUERY) { parts.push(current); current = base; }\n      current += ' ' + p;\n    }\n    parts.push(current);\n    return { row: c.row, parts };\n  });\n}\n\nfunction idsToTrash(partResults) {\n  if (!partResults.length) return [];\n  const [first, ...rest] = partResults.map((ids) => new Set(ids));\n  return [...first].filter((id) => rest.every((s) => s.has(id)));\n}\n\nfunction chunkIds(ids, size = 1000) {\n  const unique = [...new Set(ids)];\n  const out = [];\n  for (let i = 0; i < unique.length; i += size) out.push(unique.slice(i, i + size));\n  return out;\n}\n\nif (typeof module !== 'undefined') module.exports = { cleanupQueries, protections, idsToTrash, chunkIds, gmailLabel, BUILT_IN_PROTECT };\n\nconst existing = ($('Labels').first().json.labels || []).map((l) => l.name);\nconst parsed = alignLabels(parseSheet(tabsFromResponse($('Read sheet').first().json)), existing);\nconst dry = parsed.settings.cleanupDryRun;\nconst rows = cleanupQueries(parsed, existing);\nif (!rows.length) return [{ json: { none: true, dryRun: dry } }];\nreturn rows.flatMap((r) => r.parts.map((q, part) => ({ json: { none: false, row: r.row, part, q, dryRun: dry } })));"
+      }
+    },
+    {
+      "id": "any-rows",
+      "name": "Any rows on?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "any-rows-c",
+              "leftValue": "={{ !$json.none }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "loop",
+      "name": "Loop over parts",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "list",
+      "name": "List messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -100
+      ],
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "",
+          "name": "Google account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "method": "GET",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.q }}"
+            },
+            {
+              "name": "maxResults",
+              "value": "500"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "pageToken",
+                    "value": "={{ $response.body.nextPageToken }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}",
+              "limitPagesFetched": true,
+              "maxRequests": 100,
+              "requestInterval": 200
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "collect",
+      "name": "Collect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        -100
+      ],
+      "notes": "Why Code: gathers every page for one search part into one item tagged with its row.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const cur = $('Loop over parts').first().json;\nconst ids = $input.all().flatMap((i) => (i.json.messages || []).map((m) => m.id));\nreturn [{ json: { row: cur.row, part: cur.part, dryRun: cur.dryRun, ids } }];"
+      }
+    },
+    {
+      "id": "chunk",
+      "name": "Chunk",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        200
+      ],
+      "notes": "Why Code: wraps tested helpers from src/ (unit-tested outside n8n); edit there and rebuild.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Builds the Gmail searches for the sheet's Cleanup tab: old mail that moves to\n// Trash (Gmail keeps Trash for 30 days, so mistakes can be restored).\n// Embedded verbatim into n8n Code nodes by scripts/build-workflows.mjs.\n// No require/import: this file must run as-is inside an n8n Code node.\n\n// Never trashed, whatever the sheet says.\nconst BUILT_IN_PROTECT = [\n  '-is:starred', '-in:sent', '-in:drafts',\n  '-{subject:receipt subject:invoice subject:\"order confirmation\" subject:\"thank you for your order\" subject:\"your order\" subject:\"order #\"}',\n];\nconst MAX_QUERY = 1500; // Gmail rejects very long searches\n\n// Gmail's search form of a label: lower case, every run of spaces, slashes or\n// punctuation becomes '-', so no character can break the search.\nconst gmailLabel = (name) => String(name).trim().toLowerCase().replace(/[^\\p{L}\\p{N}_]+/gu, '-').replace(/^-+|-+$/g, '');\nconst looksLikeSender = (s) => s.includes('@') || /^[a-z0-9-]+(\\.[a-z0-9-]+)+$/i.test(s);\nconst quote = (s) => '\"' + String(s).replace(/\"/g, '') + '\"';\n\n// A label plus every existing label nested under it.\nfunction withNested(label, existing) {\n  const lower = label.toLowerCase();\n  const nested = (existing || []).filter((n) => n.toLowerCase().startsWith(lower + '/'));\n  return [label, ...nested];\n}\n\nfunction protections(parsed, existingLabels) {\n  const out = [...BUILT_IN_PROTECT];\n  const add = (p) => { if (!out.includes(p)) out.push(p); };\n  for (const r of parsed.rules || []) {\n    if (!r.keep) continue;\n    if (r.label) for (const l of withNested(r.label, existingLabels)) add('-label:' + gmailLabel(l));\n    if (r.me) add('-from:me');\n    for (const f of r.from) add('-from:' + f);\n    for (const s of r.subject) add('-subject:' + quote(s));\n  }\n  for (const p of parsed.protect || []) {\n    if (looksLikeSender(p)) add('-from:' + p.toLowerCase());\n    else for (const l of withNested(p, existingLabels)) add('-label:' + gmailLabel(l));\n  }\n  return out;\n}\n\n// One entry per enabled Cleanup row. A row whose search would be too long is\n// split into parts; mail is trashed only if every part finds it (idsToTrash).\nfunction cleanupQueries(parsed, existingLabels) {\n  const guard = protections(parsed, existingLabels);\n  return (parsed.cleanup || []).map((c) => {\n    const base = (c.target.tab ? 'category:' + c.target.tab : 'label:' + gmailLabel(c.target.label)) + ' older_than:' + c.olderThan;\n    const parts = [];\n    let current = base;\n    for (const p of guard) {\n      if (current !== base && current.length + 1 + p.length > MAX_QUERY) { parts.push(current); current = base; }\n      current += ' ' + p;\n    }\n    parts.push(current);\n    return { row: c.row, parts };\n  });\n}\n\nfunction idsToTrash(partResults) {\n  if (!partResults.length) return [];\n  const [first, ...rest] = partResults.map((ids) => new Set(ids));\n  return [...first].filter((id) => rest.every((s) => s.has(id)));\n}\n\nfunction chunkIds(ids, size = 1000) {\n  const unique = [...new Set(ids)];\n  const out = [];\n  for (let i = 0; i < unique.length; i += size) out.push(unique.slice(i, i + size));\n  return out;\n}\n\nif (typeof module !== 'undefined') module.exports = { cleanupQueries, protections, idsToTrash, chunkIds, gmailLabel, BUILT_IN_PROTECT };\n\nconst parts = $input.all().map((i) => i.json);\nconst byRow = new Map();\nfor (const p of parts) {\n  if (!byRow.has(p.row)) byRow.set(p.row, []);\n  byRow.get(p.row).push(p.ids);\n}\nconst rows = [...byRow].map(([row, lists]) => ({ row, ids: idsToTrash(lists) }));\nconst chunks = chunkIds(rows.flatMap((r) => r.ids));\nconst found = chunks.reduce((n, c) => n + c.length, 0);\nconst report = rows.map((r) => ({ row: r.row, found: r.ids.length }));\nconst dryRun = parts.some((p) => p.dryRun);\nif (dryRun || !chunks.length) return [{ json: { trash: false, dryRun, found, rows: report } }];\nreturn chunks.map((ids) => ({ json: { trash: true, dryRun: false, found, rows: report, ids } }));"
+      }
+    },
+    {
+      "id": "anything",
+      "name": "Anything to trash?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "anything-c",
+              "leftValue": "={{ $json.trash }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "trash",
+      "name": "Move to Trash",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        100
+      ],
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "",
+          "name": "Google account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "method": "POST",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/batchModify",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ids: $json.ids, addLabelIds: ['TRASH'] }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "report",
+      "name": "Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        200
+      ],
+      "notes": "Why Code: one summary whichever branch ran.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "let c = null;\ntry { c = $('Chunk').first().json; } catch (e) {}\nconst dry = $('Queries').first().json.dryRun;\nif (!c) return [{ json: { dryRun: dry, found: 0, trashed: 0, rows: [], note: 'No Cleanup rows are switched on.', sheetProblems: $('Check sheet').first().json.problems } }];\nreturn [{ json: { dryRun: c.dryRun, found: c.found, trashed: c.trash ? c.found : 0, rows: c.rows,\n  sheetProblems: $('Check sheet').first().json.problems } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Run cleanup": {
+      "main": [
+        [
+          {
+            "node": "Your sheet link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Your sheet link": {
+      "main": [
+        [
+          {
+            "node": "Read sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read sheet": {
+      "main": [
+        [
+          {
+            "node": "Check sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check sheet": {
+      "main": [
+        [
+          {
+            "node": "Labels",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Labels": {
+      "main": [
+        [
+          {
+            "node": "Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queries": {
+      "main": [
+        [
+          {
+            "node": "Any rows on?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any rows on?": {
+      "main": [
+        [
+          {
+            "node": "Loop over parts",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop over parts": {
+      "main": [
+        [
+          {
+            "node": "Chunk",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "List messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List messages": {
+      "main": [
+        [
+          {
+            "node": "Collect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect": {
+      "main": [
+        [
+          {
+            "node": "Loop over parts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chunk": {
+      "main": [
+        [
+          {
+            "node": "Anything to trash?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to trash?": {
+      "main": [
+        [
+          {
+            "node": "Move to Trash",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move to Trash": {
+      "main": [
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

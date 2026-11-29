@@ -1,0 +1,13 @@
+Name,From,Subject has,Label,Keep in inbox,On
+Security alerts and codes,,"security alert, verification code, verify your email, password reset, new sign-in, sign-in attempt, magic link, sign-in link, login link, password changed, password was changed, new login, new device, password has been, has been changed, unusual activity, unusual sign, login code, login attempt, security code, one-time code, one-time passcode, two-factor, 2-step",Security,yes,yes
+Refunds,,"refund, refunded",Shopping/Refunds,yes,yes
+Money problems,,"payment failed, payment declined, payment unsuccessful, payment due, payment is due, failed payment, declined, update your payment, payment information, payment method, problem with your payment, couldn't process, could not process, unable to process, past due, overdue, overdraft, fraud, suspicious",Money,yes,yes
+Google account alerts,"accounts.google.com, noreply-accounts@google.com",,Security,yes,yes
+GitHub,notifications@github.com,,Dev/GitHub,no,yes
+LinkedIn,linkedin.com,,Careers/LinkedIn,no,yes
+Job alerts,"glassdoor.com, ziprecruiter.com, lensa.com, match.indeed.com",,Careers/Job Alerts,no,yes
+Orders and deliveries,"amazon.com, ups.com, fedex.com, usps.com, dhl.com",,Shopping/Orders,no,yes
+Store deals,"kohls.com, macys.com, target.com, bestbuy.com, oldnavy.com",,Shopping/Deals,no,yes
+Newsletters,"substack.com, medium.com",,News,no,yes
+Rides and travel,"uber.com, lyftmail.com, airbnb.com, expedia.com",,Travel,no,yes
+Social notifications,"facebookmail.com, instagram.com, x.com",,Social Media,no,yes

@@ -1,0 +1,9 @@
+node_modules/
+/dist/
+.superpowers/
+backlog-run.log
+daily.log
+backlog-run.lock
+cleanup-run.log
+private/
+workflows/dist/*.tmp
