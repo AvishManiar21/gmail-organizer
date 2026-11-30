@@ -31,7 +31,7 @@ n8n has to be running at 9:30 AM for the daily sort. If your computer is off at 
 
 ### 2. Copy the template sheet
 
-Open the template sheet: **TEMPLATE_SHEET_LINK**. Then choose **File → Make a copy**. Keep the four tab names exactly as they are: `Rules`, `Cleanup`, `Never trash`, `Settings`.
+Open the template sheet: **[Gmail Organizer template](https://docs.google.com/spreadsheets/d/1WDYeQHNJNX2YcEMOhhFOkFu9hsQ0ub-rbXXROZtbCpc/copy)**. Google asks whether to make a copy: choose **Make a copy**. Keep the four tab names exactly as they are: `Rules`, `Cleanup`, `Never trash`, `Settings`.
 
 On the **Settings** tab, put your Gmail address next to `My email`.
 
