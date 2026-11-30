@@ -85,12 +85,16 @@ test('changing Backlog run or Backlog covers starts over', () => {
 
 // Dates (seconds) in Gmail's list order: newest first, but not strictly.
 const page = (n, start, step = 10) => Array.from({ length: n }, (_, k) => start - k * step);
+// A run's messages in list order: the first `archived` are archived under News.
+// Ids default to the date, so the same message read twice has the same id.
+const msgs = (dates, archived = 0, id = (d) => 'm' + d) =>
+  dates.map((date, k) => ({ id: id(date, k), date, rule: k < archived ? 'news' : 'none', archive: k < archived, addLabels: k < archived ? ['News'] : [] }));
 
 test('advance re-reads the last 10% of a full page, since Gmail order is only roughly by date', () => {
   const { state } = backlogStep(undefined, ALL, 1_000_000);
   const dates = page(500, 900_000);
   dates[497] = dates[440]; // an out-of-order message near the end of the page
-  const a = backlogAdvance(state, dates, sum(500, 200));
+  const a = backlogAdvance(state, msgs(dates, 200, (d, k) => 'm' + k));
   assert.equal(a.cursor, Math.max(...dates.slice(450)) + 1);
   assert.ok(a.cursor > Math.min(...dates) + 1, 'overlaps the page instead of jumping to its oldest message');
   assert.equal(a.done, false);
@@ -100,12 +104,12 @@ test('advance re-reads the last 10% of a full page, since Gmail order is only ro
 
 test('a page shorter than 500 is the last one', () => {
   const { state } = backlogStep(undefined, ALL, 1_000_000);
-  assert.equal(backlogAdvance(state, page(120, 900_000), sum(120)).done, true);
+  assert.equal(backlogAdvance(state, msgs(page(120, 900_000))).done, true);
 });
 
 test('an empty batch marks done; done state queries nothing new', () => {
   const { state } = backlogStep(undefined, ALL, 1_000_000);
-  const done = backlogAdvance(state, [], sum(0));
+  const done = backlogAdvance(state, []);
   assert.equal(done.done, true);
   assert.equal(backlogStep(done, ALL, 1_000_000).q, null);
 });
@@ -113,17 +117,26 @@ test('an empty batch marks done; done state queries nothing new', () => {
 test('when the overlap would not move the cursor, it falls back to the oldest message, then stops', () => {
   const state = { key: 'all|1', cursor: 900_001, done: false, totals: sum(0) };
   const tailAtCursor = page(500, 900_000, 1).map((d, k) => (k >= 450 ? 900_000 : d));
-  const a = backlogAdvance(state, tailAtCursor, sum(500));
+  const a = backlogAdvance(state, msgs(tailAtCursor, 0, (d, k) => 'm' + k));
   assert.equal(a.cursor, Math.min(...tailAtCursor) + 1);
   assert.equal(a.done, false);
-  assert.equal(backlogAdvance({ ...state, cursor: 900_001 }, Array(500).fill(900_000), sum(500)).done, true);
+  assert.equal(backlogAdvance({ ...state, cursor: 900_001 }, msgs(Array(500).fill(900_000), 0, (d, k) => 'm' + k)).done, true);
 });
 
 test('totals add up across runs', () => {
   const { state } = backlogStep(undefined, ALL, 1_000_000);
-  const a = backlogAdvance(state, page(500, 900_000), sum(500, 200));
-  const b = backlogAdvance(a, page(100, a.cursor - 1), sum(100, 50));
+  const a = backlogAdvance(state, msgs(page(500, 900_000), 200, (d, k) => 'a' + k));
+  const b = backlogAdvance(a, msgs(page(100, a.cursor - 1), 50, (d, k) => 'b' + k));
   assert.equal(b.totals.messages, 600);
   assert.equal(b.totals.archived, 250);
   assert.equal(b.totals.byLabel.News, 250);
+});
+
+test('messages re-read from the overlap are not counted twice in the totals', () => {
+  const { state } = backlogStep(undefined, ALL, 1_000_000);
+  const a = backlogAdvance(state, msgs(page(500, 900_000)));
+  // The next page starts just under the cursor: its first 50 messages are a's last 50.
+  const b = backlogAdvance(a, msgs(page(500, a.cursor - 1)));
+  assert.equal(a.totals.messages, 500);
+  assert.equal(b.totals.messages, 950);
 });

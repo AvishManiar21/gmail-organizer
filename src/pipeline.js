@@ -56,20 +56,30 @@ function backlogStep(state, settings, nowEpoch) {
   return { q, key, reset, state: current };
 }
 
-// dates: internalDate (seconds) of this run's messages in Gmail's list order.
+// messages: this run's messages in Gmail's list order, each
+// { id, date (internalDate in seconds), rule, archive, addLabels }.
 // Gmail lists roughly, not strictly, newest first, so the next run re-reads the
 // last 10% of the page instead of jumping past its oldest message; sorting a
-// message twice is harmless. A page shorter than BACKLOG_PAGE is the last one.
-function backlogAdvance(state, dates, summary) {
+// message twice is harmless, and `counted` keeps it out of the totals twice.
+// A page shorter than BACKLOG_PAGE is the last one.
+function backlogAdvance(state, messages) {
   const totals = { ...state.totals, byLabel: { ...state.totals.byLabel } };
-  for (const k of ['messages', 'archived', 'keptInInbox', 'unmatched']) totals[k] += summary[k] || 0;
-  for (const [l, n] of Object.entries(summary.byLabel || {})) totals.byLabel[l] = (totals.byLabel[l] || 0) + n;
-  const seen = (dates || []).filter((d) => d > 0);
-  if (seen.length < BACKLOG_PAGE) return { ...state, totals, done: true };
+  const already = new Set(state.counted || []);
+  for (const m of messages || []) {
+    if (already.has(m.id)) continue;
+    totals.messages++;
+    if (m.archive) totals.archived++; else totals.keptInInbox++;
+    if (m.rule === 'none') totals.unmatched++;
+    for (const l of m.addLabels || []) totals.byLabel[l] = (totals.byLabel[l] || 0) + 1;
+  }
+  const seen = (messages || []).map((m) => m.date).filter((d) => d > 0);
+  if (seen.length < BACKLOG_PAGE) return { ...state, totals, counted: [], done: true };
   const tail = seen.slice(Math.floor(seen.length * 0.9));
   let cursor = Math.max(...tail) + 1;
   if (cursor >= state.cursor) cursor = Math.min(...seen) + 1;
-  return { ...state, totals, cursor, done: cursor >= state.cursor };
+  // The next run reads mail older than the cursor: these ids it will see again.
+  const counted = messages.filter((m) => m.date > 0 && m.date < cursor).map((m) => m.id);
+  return { ...state, totals, cursor, counted, done: cursor >= state.cursor };
 }
 
 if (typeof module !== 'undefined') module.exports = { groupChanges, liveWindow, backlogStep, backlogAdvance, BACKLOG_PAGE };

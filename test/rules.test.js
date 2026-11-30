@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { classify, labelsUsed } = require('../src/rules.js');
+const { classify, labelsUsed, parseAddress } = require('../src/rules.js');
 const { parseSheet } = require('../src/sheet.js');
 
 const ME = 'me@example.com';
@@ -108,4 +108,11 @@ test('review: common payment and account problems stay in the inbox even from a 
     const r = run('auto-confirm@amazon.com', subject);
     assert.equal(r.archive, false, subject);
   }
+});
+
+test('the real address is the last <...> in From, so a display name cannot pose as a known sender', () => {
+  assert.equal(parseAddress('"Amazon <ship@amazon.com>" <crook@bad.example>'), 'crook@bad.example');
+  assert.equal(parseAddress('Amazon <ship@amazon.com>'), 'ship@amazon.com');
+  const r = classify({ from: '"x <ship@amazon.com>" <crook@bad.example>', subject: 'hi' }, rows(['Orders', 'amazon.com', '', 'Shopping/Orders', 'no', '']), ME);
+  assert.equal(r.rule, 'none');
 });

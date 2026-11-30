@@ -105,6 +105,7 @@ Turn on the **Sort old mail** workflow. Every 10 minutes it sorts the next 500 e
 - `Backlog covers` on the Settings tab: `all mail`, or `inbox only` (faster; re-sorts only what's still in your inbox).
 - After adding rules, change `Backlog run` (for example from `1` to `2`) to start over from today.
 - Turn the workflow off when it's done, if you like. It's harmless to leave it on.
+- Let the schedule run it. Clicking **Execute workflow** in the editor sorts 500 emails but doesn't save its place (n8n saves progress only for scheduled and link runs), so the next run starts from the same spot.
 
 ## Cleanup: clearing out old clutter (optional)
 

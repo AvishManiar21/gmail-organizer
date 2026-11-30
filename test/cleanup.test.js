@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cleanupQueries, protections, idsToTrash, chunkIds, gmailLabel } = require('../src/cleanup.js');
+const { cleanupQueries, protections, idsToTrash, chunkIds, gmailLabel, labelProblems } = require('../src/cleanup.js');
 const { parseSheet } = require('../src/sheet.js');
 
 const RULES_HEAD = ['Name', 'From', 'Subject has', 'Label', 'Keep in inbox', 'On'];
@@ -93,4 +93,21 @@ test('review: label names with Gmail search characters become safe search terms'
   assert.equal(gmailLabel('Work (old)'), 'work-old');
   assert.equal(gmailLabel('Bills & "Receipts"'), 'bills-receipts');
   assert.equal(gmailLabel('Café/Menüs'), 'café-menüs');
+});
+
+test('a rule with an unclear Keep in inbox value still protects its mail from Cleanup', () => {
+  const p = protections(sheet({ rules: [['Work', 'work.example', '', 'Work', 'maybe', '']] }), ['Work']);
+  assert.ok(p.includes('-label:work'));
+  assert.ok(p.includes('-from:work.example'));
+});
+
+test('labels on the Cleanup and Never trash tabs that Gmail does not have are reported', () => {
+  const parsed = sheet({
+    cleanup: [['Careers/Job alerts', '3 months', 'yes'], ['Old stuff', '1 year', 'yes'], ['Promotions', '1 year', 'yes']],
+    never: [['Family'], ['Taxes'], ['bank.example']],
+  });
+  assert.deepEqual(labelProblems(parsed, ['Careers/Job Alerts', 'Family']), [
+    'Cleanup row 3: Gmail has no label "Old stuff", so this row finds nothing',
+    'Never trash: Gmail has no label "Taxes", so it protects nothing',
+  ]);
 });

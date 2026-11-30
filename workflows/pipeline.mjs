@@ -52,10 +52,15 @@ return [{ json: { q, dryRun, done: !step.q, covers: settings.backlogCovers, stat
 const cfg = $('Window').first().json;
 let summary = { messages: 0, archived: 0, keptInInbox: 0, unmatched: 0, byLabel: {} };
 try { summary = $('Group').first().json.summary; } catch (e) {}
-// Dates in Gmail's list order (Get message keeps the order of the list).
-let dates = [];
-try { dates = $('Get message').all().map((i) => Math.floor(Number(i.json.internalDate) / 1000)); } catch (e) {}
-const state = cfg.done ? cfg.state : backlogAdvance(cfg.state, dates, summary);
+// Messages in Gmail's list order (Get message keeps the order of the list),
+// with what Classify decided for each, so re-read messages count only once.
+let messages = [];
+try {
+  const decided = new Map($('Classify').all().map((i) => [i.json.id, i.json]));
+  messages = $('Get message').all().map((i) => ({ ...(decided.get(i.json.id) || { rule: 'none', archive: false, addLabels: [] }),
+    id: i.json.id, date: Math.floor(Number(i.json.internalDate) / 1000) }));
+} catch (e) {}
+const state = cfg.done ? cfg.state : backlogAdvance(cfg.state, messages);
 if (!cfg.dryRun) $getWorkflowStaticData('global').backlog = state;
 return [{ json: { workflow: 'sort-old-mail', dryRun: cfg.dryRun, covers: cfg.covers, done: state.done,
   thisRun: summary, totals: state.totals, sheetProblems: $('Check sheet').first().json.problems } }];`,

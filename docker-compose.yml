@@ -2,7 +2,9 @@
 #   docker compose up -d
 services:
   n8n:
-    image: docker.n8n.io/n8nio/n8n:latest
+    # A fixed version: the workflows were tested on it. To upgrade, change the
+    # number, then run docker compose pull and docker compose up -d.
+    image: docker.n8n.io/n8nio/n8n:2.43.7
     restart: unless-stopped
     ports:
       # Only this computer can open n8n.

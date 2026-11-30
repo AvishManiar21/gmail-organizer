@@ -5,8 +5,9 @@
 
 function parseAddress(from) {
   const s = String(from || '');
-  const m = s.match(/<([^>]+)>/);
-  return (m ? m[1] : s).trim().toLowerCase();
+  // The real address is the last <...>: a display name may contain its own.
+  const all = [...s.matchAll(/<([^<>]+)>/g)];
+  return (all.length ? all[all.length - 1][1] : s).trim().toLowerCase();
 }
 
 // A domain matches itself and its subdomains; a full address matches only itself.

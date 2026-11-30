@@ -9,7 +9,7 @@ One row per rule. Rows are checked **top to bottom, and the first row that match
 | Column | What to write | Example |
 |---|---|---|
 | Name | Anything. It shows up in run results. | `Job alerts` |
-| From | Senders, separated by commas. A domain also matches its subdomains. A full address matches only that address. `me` = mail sent from your own address (`My email` in Settings). Leave it empty to match any sender. | `linkedin.com, jobs@company.com` |
+| From | Senders, separated by commas. A domain also matches its subdomains; `@amazon.com` works the same as `amazon.com`. A full address matches only that address. `me` = mail sent from your own address (fill in `My email` in Settings, or the row does nothing and is listed under `sheetProblems`). Leave it empty to match any sender. | `linkedin.com, jobs@company.com` |
 | Subject has | Words or phrases, separated by commas. Matches if the subject contains any of them, inside longer words too (`refund` matches "Refunded"). Leave it empty to match any subject. | `order shipped, delivered` |
 | Label | The Gmail label to add. Use `/` for nesting. Missing labels are created on the next run. Leave it empty for no label. Gmail's own labels (Inbox, Spam, Trash, Sent, Drafts, Starred, Important, Unread) can't be used. | `Shopping/Orders` |
 | Keep in inbox | `yes` keeps the mail in the inbox; `no` archives it. Empty means `yes`. | `no` |
@@ -30,7 +30,8 @@ A row needs **From**, **Subject has**, or both. With both filled in, both have t
 |---|---|---|
 | `amazon` instead of `amazon.com` | Matches nothing | Write the whole domain |
 | A broad rule above a specific one | The broad rule wins | Move the specific row up |
-| `Keep in inbox = maybe` | The row is skipped and listed under `sheetProblems` in the run result | Use `yes` or `no` |
+| `Keep in inbox = maybe` | The mail stays in the inbox (the safe choice) and the row is listed under `sheetProblems` in the run result | Use `yes` or `no` |
+| `me` in From with `My email` empty | The row matches nothing and is listed under `sheetProblems` | Fill in `My email` on the Settings tab |
 | Renaming a tab | The run stops: "The sheet needs four tabs…" | Change the name back |
 
 ## Cleanup
@@ -43,9 +44,11 @@ Old mail that may be moved to **Trash** (not deleted: Gmail keeps Trash for 30 d
 | Older than | A number with days, months or years | `3 months`, `1 year`, `10 days` |
 | On | `yes` / `no`. Empty counts as **off** here. | `yes` |
 
+A label that doesn't exist in Gmail finds nothing; the Cleanup result lists it under `sheetProblems`.
+
 ## Never trash
 
-One entry per row: a **label** (the labels nested under it are protected too) or a **sender** (domain or address). Mail matching any entry is never trashed by Cleanup.
+One entry per row: a **label** (the labels nested under it are protected too) or a **sender** (domain or address). Mail matching any entry is never trashed by Cleanup. A label Gmail doesn't have protects nothing, so the Cleanup result lists it under `sheetProblems`.
 
 Some protections are always on, whatever the sheet says:
 - starred, sent and draft mail;

@@ -49,13 +49,15 @@ function parseSheet(tabs) {
   const rules = [];
   for (const r of table(tabs.Rules)) {
     const where = `Rules row ${r.row}`;
-    const from = list(r.from);
+    // '@amazon.com' means the domain amazon.com.
+    const from = list(r.from).map((f) => f.replace(/^@+/, '')).filter(Boolean);
     const me = from.includes('me');
-    const keep = yesNo(r['keep in inbox'], true);
+    let keep = yesNo(r['keep in inbox'], true);
     const on = yesNo(r.on, true);
     if (on === null) { problems.push(`${where}: On must be yes or no`); continue; }
     if (!on) continue;
-    if (keep === null) { problems.push(`${where}: Keep in inbox must be yes or no`); continue; }
+    // Unclear: keep the mail in the inbox (and protected from Cleanup) rather than archive it.
+    if (keep === null) { problems.push(`${where}: Keep in inbox must be yes or no; keeping this mail in the inbox until it is fixed`); keep = true; }
     const subject = list(r['subject has']);
     if (!from.length && !subject.length) { problems.push(`${where}: fill in From or Subject has`); continue; }
     if (SYSTEM_LABELS.test(clean(r.label))) { problems.push(`${where}: "${clean(r.label)}" is one of Gmail's own labels; pick another name`); continue; }
@@ -88,6 +90,10 @@ function parseSheet(tabs) {
     backlogCovers: /inbox/i.test(values['backlog covers'] || '') ? 'inbox' : 'all',
     backlogRun: values['backlog run'] || '',
   };
+
+  if (!settings.myEmail) {
+    for (const r of rules) if (r.me) problems.push(`Rules row ${r.row}: "me" needs your address next to My email on the Settings tab`);
+  }
 
   return { rules, cleanup, protect, settings, problems };
 }

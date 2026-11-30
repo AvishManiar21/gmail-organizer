@@ -172,13 +172,17 @@ test('sort old mail saves its place only after a real run and starts over when B
   const nodes = { 'Read sheet': [sheetReply({ Rules: RULES, Settings: SETTINGS })], 'Check sheet': [{ problems: [] }] };
   const w1 = runCode(wf, 'Window', { nodes, staticData: sd })[0];
   assert.match(w1.q, /^before:\d+ -in:sent/);
-  const commitNodes = (win) => ({ ...nodes, Window: [win], Group: [{ summary: { messages: 2, archived: 1, keptInInbox: 1, unmatched: 0, byLabel: {} } }], 'Get message': Array.from({ length: 500 }, (_, k) => ({ internalDate: String((1600000000 - k) * 1000) })) });
+  const got = Array.from({ length: 500 }, (_, k) => ({ id: 'm' + k, internalDate: String((1600000000 - k) * 1000) }));
+  const classified = got.map((g, k) => ({ id: g.id, rule: k % 2 ? 'Orders' : 'none', archive: !!(k % 2), addLabels: k % 2 ? ['Shopping/Orders'] : [] }));
+  const commitNodes = (win) => ({ ...nodes, Window: [win], Group: [{ summary: { messages: 500, archived: 250, keptInInbox: 250, unmatched: 250, byLabel: {} } }], 'Get message': got, Classify: classified });
   runCode(wf, 'Commit', { nodes: commitNodes(w1), staticData: sd });
   assert.equal(sd.backlog.cursor, 1599999551, 'next run re-reads the last 10% of the page');
+  assert.deepEqual([sd.backlog.totals.messages, sd.backlog.totals.archived, sd.backlog.totals.byLabel['Shopping/Orders']], [500, 250, 250]);
+  assert.equal(sd.backlog.counted.length, 50, 'the 50 messages the next run re-reads are remembered');
   const w2 = runCode(wf, 'Window', { nodes, staticData: sd })[0];
   assert.match(w2.q, /^before:1599999551 /);
   const dry = runCode(wf, 'Window', { nodes: { ...nodes, 'Run now': [{ query: { dryRun: 'true' } }] }, staticData: sd })[0];
-  runCode(wf, 'Commit', { nodes: { ...commitNodes(dry), 'Get message': [{ internalDate: '1000000000000' }] }, staticData: sd });
+  runCode(wf, 'Commit', { nodes: { ...commitNodes(dry), 'Get message': [{ id: 'x', internalDate: '1000000000000' }], Classify: [{ id: 'x', rule: 'none', archive: false, addLabels: [] }] }, staticData: sd });
   assert.equal(sd.backlog.cursor, 1599999551, 'a dry run does not move the cursor');
   const changed = { ...nodes, 'Read sheet': [sheetReply({ Rules: RULES, Settings: [...SETTINGS.slice(0, 3), ['Backlog run', '2']] })] };
   assert.ok(!runCode(wf, 'Window', { nodes: changed, staticData: sd })[0].q.startsWith('before:1599999551'));
@@ -227,4 +231,20 @@ test('cleanup trashes only ids every part of a row found, and nothing on a dry r
   assert.ok(out.every((o) => o.trash));
   const dry = runCode(wf, 'Chunk', { input: parts.map((p) => ({ ...p, dryRun: true })) });
   assert.deepEqual(dry.map((o) => [o.trash, o.found]), [[false, 3]]);
+});
+
+test('cleanup report lists Cleanup and Never trash labels Gmail does not have', () => {
+  const wf = load('cleanup');
+  const CLEAN = [['Label', 'Older than', 'On'], ['Old stuff', '1 year', 'yes']];
+  const queries = runCode(wf, 'Queries', { nodes: { 'Read sheet': [sheetReply({ Rules: RULES, Cleanup: CLEAN, 'Never trash': [['Label or sender'], ['Taxes']] })], Labels: [LABELS] } });
+  const report = runCode(wf, 'Report', { nodes: { Queries: queries, 'Check sheet': [{ problems: [] }] } });
+  assert.deepEqual(report[0].sheetProblems, [
+    'Cleanup row 2: Gmail has no label "Old stuff", so this row finds nothing',
+    'Never trash: Gmail has no label "Taxes", so it protects nothing',
+  ]);
+});
+
+test('docker-compose pins an exact n8n version, so a new n8n release cannot change things unasked', () => {
+  const compose = fs.readFileSync(path.join(root, 'docker-compose.yml'), 'utf8');
+  assert.match(compose, /image: docker\.n8n\.io\/n8nio\/n8n:\d+\.\d+\.\d+\s/);
 });

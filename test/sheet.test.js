@@ -62,10 +62,23 @@ test('rows with neither From nor Subject has are skipped and reported', () => {
   assert.match(r.problems[0], /Rules row 3/);
 });
 
-test('a bad Keep in inbox value skips the row and reports it', () => {
-  const r = parseSheet(rulesTab(['x', 'a.com', '', '', 'maybe', '']));
-  assert.equal(r.rules.length, 0);
-  assert.match(r.problems[0], /Rules row 2: Keep in inbox must be yes or no/);
+test('a bad Keep in inbox value keeps the mail in the inbox (the safe choice) and reports it', () => {
+  const r = parseSheet(rulesTab(['x', 'a.com', '', 'Work', 'maybe', '']));
+  assert.equal(r.rules.length, 1);
+  assert.equal(r.rules[0].keep, true);
+  assert.match(r.problems[0], /Rules row 2: Keep in inbox must be yes or no; keeping this mail in the inbox until it is fixed/);
+});
+
+test('a From entry written as @domain counts as the domain', () => {
+  const r = parseSheet(rulesTab(['x', '@Amazon.com, @ups.com', '', '', 'no', '']));
+  assert.deepEqual(r.rules[0].from, ['amazon.com', 'ups.com']);
+});
+
+test('a me rule with My email empty is reported', () => {
+  const r = parseSheet({ ...rulesTab(['Mine', 'me', '', 'Notes', 'no', '']), Settings: [['Setting', 'Value'], ['My email', '']] });
+  assert.match(r.problems.join(' | '), /Rules row 2: "me" needs your address next to My email on the Settings tab/);
+  const ok = parseSheet({ ...rulesTab(['Mine', 'me', '', 'Notes', 'no', '']), Settings: [['Setting', 'Value'], ['My email', 'me@example.com']] });
+  assert.deepEqual(ok.problems, []);
 });
 
 test('from and subject split on commas, trim, lower-case and drop empties', () => {

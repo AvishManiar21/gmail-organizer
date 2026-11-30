@@ -17,8 +17,9 @@ const existing = ($('Labels').first().json.labels || []).map((l) => l.name);
 const parsed = alignLabels(parseSheet(${SHEET_TABS_JS}), existing);
 const dry = parsed.settings.cleanupDryRun;
 const rows = cleanupQueries(parsed, existing);
-if (!rows.length) return [{ json: { none: true, dryRun: dry } }];
-return rows.flatMap((r) => r.parts.map((q, part) => ({ json: { none: false, row: r.row, part, q, dryRun: dry } })));`),
+const labelWarnings = labelProblems(parsed, existing);
+if (!rows.length) return [{ json: { none: true, dryRun: dry, labelWarnings } }];
+return rows.flatMap((r) => r.parts.map((q, part) => ({ json: { none: false, row: r.row, part, q, dryRun: dry, labelWarnings } })));`),
     ifTrue('any-rows', 'Any rows on?', [1320, 100], '={{ !$json.none }}'),
     {
       id: 'loop', name: 'Loop over parts', type: 'n8n-nodes-base.splitInBatches', typeVersion: 3, position: [1540, 0],
@@ -63,10 +64,10 @@ return chunks.map((ids) => ({ json: { trash: true, dryRun: false, found, rows: r
     }, { retryOnFail: true, maxTries: 3, waitBetweenTries: 3000 }),
     code('report', 'Report', [2420, 200], `let c = null;
 try { c = $('Chunk').first().json; } catch (e) {}
-const dry = $('Queries').first().json.dryRun;
-if (!c) return [{ json: { dryRun: dry, found: 0, trashed: 0, rows: [], note: 'No Cleanup rows are switched on.', sheetProblems: $('Check sheet').first().json.problems } }];
-return [{ json: { dryRun: c.dryRun, found: c.found, trashed: c.trash ? c.found : 0, rows: c.rows,
-  sheetProblems: $('Check sheet').first().json.problems } }];`, 'Why Code: one summary whichever branch ran.'),
+const q = $('Queries').first().json;
+const sheetProblems = [...$('Check sheet').first().json.problems, ...(q.labelWarnings || [])];
+if (!c) return [{ json: { dryRun: q.dryRun, found: 0, trashed: 0, rows: [], note: 'No Cleanup rows are switched on.', sheetProblems } }];
+return [{ json: { dryRun: c.dryRun, found: c.found, trashed: c.trash ? c.found : 0, rows: c.rows, sheetProblems } }];`, 'Why Code: one summary whichever branch ran.'),
   ];
   const connections = {
     'Run cleanup': link('Your sheet link'),

@@ -57,6 +57,20 @@ function cleanupQueries(parsed, existingLabels) {
   });
 }
 
+// Names on the Cleanup and Never trash tabs that Gmail has no label for: the
+// row would quietly find (or protect) nothing, so say so in the run result.
+function labelProblems(parsed, existingLabels) {
+  const have = new Set((existingLabels || []).map((n) => n.toLowerCase()));
+  const out = [];
+  for (const c of parsed.cleanup || []) {
+    if (c.target.label && !have.has(c.target.label.toLowerCase())) out.push(`Cleanup row ${c.row}: Gmail has no label "${c.target.label}", so this row finds nothing`);
+  }
+  for (const p of parsed.protect || []) {
+    if (!looksLikeSender(p) && !have.has(p.toLowerCase())) out.push(`Never trash: Gmail has no label "${p}", so it protects nothing`);
+  }
+  return out;
+}
+
 function idsToTrash(partResults) {
   if (!partResults.length) return [];
   const [first, ...rest] = partResults.map((ids) => new Set(ids));
@@ -70,4 +84,4 @@ function chunkIds(ids, size = 1000) {
   return out;
 }
 
-if (typeof module !== 'undefined') module.exports = { cleanupQueries, protections, idsToTrash, chunkIds, gmailLabel, BUILT_IN_PROTECT };
+if (typeof module !== 'undefined') module.exports = { cleanupQueries, protections, labelProblems, idsToTrash, chunkIds, gmailLabel, BUILT_IN_PROTECT };
